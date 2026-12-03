@@ -37,6 +37,10 @@ export type SiteInfo = {
   // this for sites with data quality issues or sites that shouldn't be
   // counted in fleet averages yet.
   excludeFromMetrics?: boolean;
+  // Optional: if true, production hours logged on days outside
+  // scheduledDays are left out of hour totals (Metrics/Test tabs). By
+  // default off-schedule hours still count toward totals.
+  excludeOffScheduleHours?: boolean;
 };
 
 const AMYS_MEDFORD_HOSTS = [
@@ -89,7 +93,7 @@ export const SITES: SiteInfo[] = [
     timezone: "America/Edmonton", // Nisku, Alberta — MDT/MST
     operatingHours: "Mon-Sat",
     scheduledDays: MON_SAT,
-    availableHrsPerDay: 17,
+    availableHrsPerDay: 16,
     pylonNames: ["Chef Bombay"],
     bqCustomerIds: ["chefbombay"],
   },
@@ -105,9 +109,10 @@ export const SITES: SiteInfo[] = [
   {
     name: "Bonduelle",
     timezone: "America/Los_Angeles", // Irwindale, CA
-    operatingHours: "Mon-Sat · 12 hrs/day",
-    scheduledDays: MON_SAT,
+    operatingHours: "Mon-Tue, Thu-Sat · 12 hrs/day (closed Wed)",
+    scheduledDays: [1, 2, 4, 5, 6], // Mon, Tue, Thu, Fri, Sat
     availableHrsPerDay: 12,
+    excludeOffScheduleHours: true, // ignore any Wednesday hours
     pylonNames: ["Bonduelle"],
     bqCustomerIds: ["bonduelle"],
   },
@@ -123,9 +128,9 @@ export const SITES: SiteInfo[] = [
   {
     name: "CookUnity LAX",
     timezone: "America/Los_Angeles",
-    operatingHours: "Fri-Tue · 11 hrs/day (closed Wed/Thu)",
+    operatingHours: "Fri-Tue · 8 hrs/day (closed Wed/Thu)",
     scheduledDays: FRI_TUE,
-    availableHrsPerDay: 11,
+    availableHrsPerDay: 8,
     pylonNames: ["CookUnity LAX"],
     bqCustomerIds: ["cookunity"],
     bqHostnameWhitelist: ["asimo-pc", "butter-pc", "preston-pc", "escaflowne-pc"],
@@ -135,7 +140,7 @@ export const SITES: SiteInfo[] = [
     timezone: "America/Los_Angeles", // Tracy, CA
     operatingHours: "Mon-Sat",
     scheduledDays: MON_SAT,
-    availableHrsPerDay: 17,
+    availableHrsPerDay: 16,
     pylonNames: ["Taylor Farms"],
     bqCustomerIds: ["taylorfarms"],
   },

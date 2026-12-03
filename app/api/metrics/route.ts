@@ -75,6 +75,14 @@ function buildActiveSlotsValuesSql(): string {
   return `(VALUES ${tuples.join(", ")})`;
 }
 
+// Sites whose off-schedule production hours are dropped from hour totals
+// (see SiteInfo.excludeOffScheduleHours). Rendered as a SQL text[] literal.
+const OFF_SCHEDULE_HOURS_EXCLUDED_SQL = `ARRAY[${SITES.filter(
+  (s) => s.excludeOffScheduleHours
+)
+  .map((s) => `'${s.name.replace(/'/g, "''")}'`)
+  .join(", ")}]::text[]`;
+
 // A robot only counts toward a day's robot count (and so the h/robot
 // tooltip) if it ran more than this % of the day. Filters out robots that
 // were powered on but idle, or only ran a few minutes.
@@ -201,7 +209,14 @@ export async function GET(req: Request) {
           AVG(CASE WHEN dm.counts_for_util THEN dm.util_pct END)::real AS daily_util,
           COALESCE(AVG(dm.uptime_pct), 100)::real AS daily_uptime,
           COALESCE(SUM(dm.servings), 0)::bigint   AS daily_servings,
-          COALESCE(SUM(dm.production_hours), 0)::real AS daily_hours,
+          -- Hours: every day counts, except off-schedule days for sites
+          -- flagged excludeOffScheduleHours (e.g. Bonduelle Wednesdays).
+          CASE
+            WHEN sch.dow IS NULL
+             AND asd.site = ANY(${sql.raw(OFF_SCHEDULE_HOURS_EXCLUDED_SQL)})
+            THEN 0
+            ELSE COALESCE(SUM(dm.production_hours), 0)
+          END::real AS daily_hours,
           -- Robots that actually ran: > MIN_UTIL_PCT_TO_COUNT util. If util
           -- is unknown (no available-hours config), fall back to any hours.
           COUNT(DISTINCT CASE
@@ -226,7 +241,8 @@ export async function GET(req: Request) {
         AVG(CASE WHEN is_scheduled THEN daily_uptime ELSE NULL END)::real AS uptime_pct_avg,
         -- Servings: sum across ALL days regardless of schedule
         COALESCE(SUM(daily_servings), 0)::bigint AS servings_sum,
-        -- Production hours: sum across ALL days (rolls up per-robot hours)
+        -- Production hours: sum across ALL days (rolls up per-robot hours),
+        -- minus off-schedule days for excludeOffScheduleHours sites
         COALESCE(SUM(daily_hours), 0)::real      AS hours_sum,
         MAX(daily_robots)                        AS robots_count
       FROM per_day
