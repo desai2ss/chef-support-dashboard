@@ -493,7 +493,7 @@ export async function runRollup(
   // The daily cap = min(availHrs × 1.5, 24) keeps numbers physically possible:
   //   POH (2hr):  cap=3   → max util 150%
   //   LAX (8hr):  cap=12  → max util 150%
-  //   CB (17hr):  cap=24  → max util 141% (physical 24h ceiling)
+  //   CB (16hr):  cap=24  → max util 150%
   //   Amys (16):  cap=24  → max util 150%
   let dailyCapHits = 0;
   type Row = {
