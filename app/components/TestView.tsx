@@ -298,6 +298,7 @@ function PstopBarChart({
     pstops: number;
     x: number;
     y: number;
+    w: number; // rendered chart width, for edge clamping
   } | null>(null);
 
   if (buckets.length === 0) {
@@ -419,6 +420,7 @@ function PstopBarChart({
                   pstops: v,
                   x: groupCenter(i) * (rect.width / W),
                   y: y * (rect.height / H),
+                  w: rect.width,
                 });
               }}
             >
@@ -430,12 +432,21 @@ function PstopBarChart({
       {hover ? (
         <div
           className="pointer-events-none absolute z-10 rounded-md border border-line bg-card shadow-lg px-3 py-2 text-xs"
-          style={{
-            left: hover.x,
-            top: Math.max(0, hover.y - 12),
-            transform: "translate(-50%, -100%)",
-            whiteSpace: "nowrap",
-          }}
+          style={(() => {
+            // The scroll wrapper clips anything outside it, so keep the
+            // tooltip inside: tall bars (top near the chart's top edge) get
+            // it just below the bar top instead of above, and bars near the
+            // left/right edges anchor it to that side instead of centering.
+            const above = hover.y >= 48;
+            const tx =
+              hover.x < 90 ? "0%" : hover.x > hover.w - 90 ? "-100%" : "-50%";
+            return {
+              left: hover.x,
+              top: above ? hover.y - 8 : hover.y + 8,
+              transform: `translate(${tx}, ${above ? "-100%" : "0%"})`,
+              whiteSpace: "nowrap" as const,
+            };
+          })()}
         >
           <span className="text-muted">{hover.date} · </span>
           <span className="font-semibold text-ink tabular-nums">
