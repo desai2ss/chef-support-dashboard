@@ -39,6 +39,37 @@ function addDays(d: Date, n: number): Date {
   return out;
 }
 
+// Day abbreviations used in the weekly Slack post (getDay() index).
+const SLACK_DAY = ["Su", "M", "T", "W", "Th", "F", "Sa"];
+
+// Turn a list of days into "M-W/F" style text. `order` is the full list of
+// days in sequence (e.g. every scheduled day in the range); days next to
+// each other in `order` form a run. Runs of 3+ use a dash, shorter runs
+// are joined with "/".
+function slackDays(days: string[], order: string[]): string {
+  const idx = days.map((d) => order.indexOf(d)).sort((a, b) => a - b);
+  const label = (i: number) =>
+    SLACK_DAY[new Date(order[i] + "T00:00:00").getDay()];
+  const parts: string[] = [];
+  let start = 0;
+  for (let k = 1; k <= idx.length; k++) {
+    if (k < idx.length && idx[k] === idx[k - 1] + 1) continue;
+    const run = idx.slice(start, k);
+    if (run.length >= 3) {
+      parts.push(`${label(run[0])}-${label(run[run.length - 1])}`);
+    } else {
+      parts.push(...run.map(label));
+    }
+    start = k;
+  }
+  return parts.join("/");
+}
+
+function shortDate(ymd: string): string {
+  const [, m, d] = ymd.split("-");
+  return `${Number(m)}/${Number(d)}`;
+}
+
 export default function TestView() {
   const today = useMemo(() => {
     const d = new Date();
@@ -126,6 +157,74 @@ export default function TestView() {
     }
     return days > 0 ? { avg: sum / days, days } : null;
   }, [utilRows]);
+
+  // Weekly Slack post text, built from the numbers already on the tab.
+  const slackText = useMemo(() => {
+    const cfg = SITES.find((s) => s.name === site);
+    if (!cfg || from > to) return "";
+    const modules = ROBOTS.filter(
+      (r) => r.site === site && !r.spare && !r.excludeFromMetrics
+    ).length;
+
+    // Scheduled days in the range, in order.
+    const scheduled: string[] = [];
+    const end = new Date(to + "T00:00:00");
+    for (let d = new Date(from + "T00:00:00"); d <= end; d = addDays(d, 1)) {
+      if (cfg.scheduledDays.includes(d.getDay())) scheduled.push(fmtDate(d));
+    }
+
+    // Actual: robots that ran (>10% util) per scheduled day, grouped by count.
+    const robotsByDay = new Map(
+      utilRows.map((r) => [r.bucket, Number(r.robotsCount ?? 0)])
+    );
+    const groups = new Map<number, string[]>();
+    for (const day of scheduled) {
+      const n = robotsByDay.get(day) ?? 0;
+      if (!groups.has(n)) groups.set(n, []);
+      groups.get(n)!.push(day);
+    }
+    // Every scheduled day at full strength → "N/N"; otherwise list each
+    // count with its days, in date order (e.g. "0 M | 4 T | 10 Th/F").
+    const actual =
+      groups.size === 1 && groups.has(modules) && modules > 0
+        ? `${modules}/${modules}`
+        : Array.from(groups)
+            .map(([n, days]) => `${n} ${slackDays(days, scheduled)}`)
+            .join(" | ") || "0";
+
+    // P-stops detail: top ingredient and top module, in parentheses.
+    const total = pstops?.totalPstops ?? 0;
+    const topIng = pstops?.topIngredients?.[0];
+    const topMod = pstops?.topModules?.[0];
+    const detail: string[] = [];
+    if (topIng) {
+      detail.push(
+        topIng.pstops === total
+          ? `All w/ ${topIng.ingredient}`
+          : `${topIng.pstops} w/ ${topIng.ingredient}`
+      );
+    }
+    if (topMod) detail.push(`${topMod.pstops} from SN${topMod.sn}`);
+
+    const lines = [
+      site,
+      `Site metrics ${shortDate(from)} - ${shortDate(to)}`,
+      `Utilization: ${(fleetUtil?.pct ?? 0).toFixed(1)}%`,
+      `Expected: ${modules}/${modules} ${slackDays(scheduled, scheduled)}`,
+      `Actual: ${actual}`,
+      `Avg. hrs/module/day: ${avgHrsPerModule ? avgHrsPerModule.avg.toFixed(2) : "0"}`,
+      `P-stops: ${total}${detail.length ? ` (${detail.join(", ")})` : ""}`,
+    ];
+    return lines.join("\n");
+  }, [site, from, to, utilRows, pstops, fleetUtil, avgHrsPerModule]);
+
+  // Editable copy of the text; resets whenever the generated text changes.
+  const [slackDraft, setSlackDraft] = useState("");
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    setSlackDraft(slackText);
+    setCopied(false);
+  }, [slackText]);
 
   const buckets = useMemo(
     () => Array.from(new Set(utilRows.map((r) => r.bucket))).sort(),
@@ -280,6 +379,52 @@ export default function TestView() {
             value: i.pstops,
           }))}
         />
+      </section>
+
+      {/* Weekly Slack post */}
+      <section className="mt-5 rounded-xl border border-line bg-card p-5">
+        <div className="flex flex-wrap justify-between items-baseline gap-2 mb-3">
+          <h2 className="text-base font-semibold">Slack summary</h2>
+          <span className="text-xs text-muted">
+            generated from this tab · edit before copying
+          </span>
+        </div>
+        <textarea
+          value={slackDraft}
+          onChange={(e) => {
+            setSlackDraft(e.target.value);
+            setCopied(false);
+          }}
+          rows={Math.max(8, slackDraft.split("\n").length + 1)}
+          className="w-full bg-card border border-line rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-zinc-400"
+        />
+        <div className="mt-2 flex items-center gap-3">
+          <button
+            type="button"
+            disabled={loading || !slackDraft}
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(slackDraft);
+                setCopied(true);
+              } catch {
+                setCopied(false);
+              }
+            }}
+            className="rounded-md border border-line px-3 py-1 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+          >
+            Copy
+          </button>
+          {copied ? <span className="text-xs text-muted">Copied</span> : null}
+          {slackDraft !== slackText ? (
+            <button
+              type="button"
+              onClick={() => setSlackDraft(slackText)}
+              className="text-xs text-muted underline"
+            >
+              Reset edits
+            </button>
+          ) : null}
+        </div>
       </section>
     </div>
   );
