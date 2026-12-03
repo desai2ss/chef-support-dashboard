@@ -109,6 +109,24 @@ export default function TestView() {
     return { pct: (activeHours / expectedHours) * 100, activeHours, expectedHours };
   }, [utilRows, site, from, to]);
 
+  // Avg hrs/module/day: mean of the h/robot value each utilization bar shows
+  // in its tooltip (day's hours ÷ robots that ran). Days with no hours or no
+  // robots show no h/robot on the bar, so they're left out of the average.
+  const avgHrsPerModule = useMemo(() => {
+    let sum = 0;
+    let days = 0;
+    for (const r of utilRows) {
+      if (r.utilPctAvg === null || r.utilPctAvg === undefined) continue;
+      const hrs = Number(r.hoursSum ?? 0);
+      const robots = Number(r.robotsCount ?? 0);
+      if (hrs > 0 && robots > 0) {
+        sum += hrs / robots;
+        days += 1;
+      }
+    }
+    return days > 0 ? { avg: sum / days, days } : null;
+  }, [utilRows]);
+
   const buckets = useMemo(
     () => Array.from(new Set(utilRows.map((r) => r.bucket))).sort(),
     [utilRows]
@@ -188,7 +206,7 @@ export default function TestView() {
       ) : null}
 
       {/* KPI cards */}
-      <section className="grid grid-cols-2 gap-4 mb-5">
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5">
         <KpiCard
           label="Fleet utilization"
           value={fleetUtil !== null ? fleetUtil.pct.toFixed(1) + "%" : "—"}
@@ -196,6 +214,15 @@ export default function TestView() {
             fleetUtil !== null
               ? `${fleetUtil.activeHours.toFixed(1)} active h ÷ ${fleetUtil.expectedHours.toLocaleString()} expected h`
               : "active hours ÷ expected module hours"
+          }
+        />
+        <KpiCard
+          label="Avg. hrs/module/day"
+          value={avgHrsPerModule !== null ? avgHrsPerModule.avg.toFixed(2) + "h" : "—"}
+          sub={
+            avgHrsPerModule !== null
+              ? `avg of daily h/robot over ${avgHrsPerModule.days} day${avgHrsPerModule.days === 1 ? "" : "s"}`
+              : "avg of daily h/robot"
           }
         />
         <KpiCard
