@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { SITES } from "@/lib/sites-config";
+import { ROBOTS } from "@/lib/fleet-config";
 import {
   KpiCard,
   LineChart,
@@ -83,21 +84,30 @@ export default function TestView() {
     };
   }, [from, to, site]);
 
-  // Same calculation as the Metrics tab's "Fleet utilization" card:
-  // average of the daily site values, skipping unscheduled days.
+  // Fleet utilization = total active hours the robots ran ÷ expected module
+  // hours. Expected = active modules (non-spare, metric-eligible robots) ×
+  // site available hrs/day × scheduled days in the range. Active hours sum
+  // every robot (spares included) across every day, so off-schedule runs and
+  // spare swaps still count toward the work done.
   const fleetUtil = useMemo(() => {
-    let sum = 0;
-    let n = 0;
-    for (const r of utilRows) {
-      if (r.utilPctAvg === null || r.utilPctAvg === undefined) continue;
-      const u = Number(r.utilPctAvg);
-      if (Number.isFinite(u)) {
-        sum += u;
-        n += 1;
-      }
+    const cfg = SITES.find((s) => s.name === site);
+    if (!cfg || !cfg.availableHrsPerDay || from > to) return null;
+    const modules = ROBOTS.filter(
+      (r) => r.site === site && !r.spare && !r.excludeFromMetrics
+    ).length;
+    let scheduledDays = 0;
+    const end = new Date(to + "T00:00:00");
+    for (let d = new Date(from + "T00:00:00"); d <= end; d = addDays(d, 1)) {
+      if (cfg.scheduledDays.includes(d.getDay())) scheduledDays++;
     }
-    return n > 0 ? sum / n : null;
-  }, [utilRows]);
+    const expectedHours = modules * cfg.availableHrsPerDay * scheduledDays;
+    if (expectedHours <= 0) return null;
+    const activeHours = utilRows.reduce(
+      (sum, r) => sum + (Number.isFinite(Number(r.hoursSum)) ? Number(r.hoursSum) : 0),
+      0
+    );
+    return { pct: (activeHours / expectedHours) * 100, activeHours, expectedHours };
+  }, [utilRows, site, from, to]);
 
   const buckets = useMemo(
     () => Array.from(new Set(utilRows.map((r) => r.bucket))).sort(),
@@ -181,8 +191,12 @@ export default function TestView() {
       <section className="grid grid-cols-2 gap-4 mb-5">
         <KpiCard
           label="Fleet utilization"
-          value={fleetUtil !== null ? fleetUtil.toFixed(1) + "%" : "—"}
-          sub="avg across scheduled days"
+          value={fleetUtil !== null ? fleetUtil.pct.toFixed(1) + "%" : "—"}
+          sub={
+            fleetUtil !== null
+              ? `${fleetUtil.activeHours.toFixed(1)} active h ÷ ${fleetUtil.expectedHours.toLocaleString()} expected h`
+              : "active hours ÷ expected module hours"
+          }
         />
         <KpiCard
           label="Total pstops"
